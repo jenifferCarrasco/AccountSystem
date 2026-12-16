@@ -1,5 +1,4 @@
 using AccountSystem.Application.Abstractions;
-using AccountSystem.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -16,16 +15,6 @@ internal class UnitOfWork : IUnitOfWork
 
     public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        foreach (var entry in _context.ChangeTracker.Entries())
-        {
-            if ((entry.Entity is Transfer || entry.Entity is Transaction) &&
-                (entry.State == EntityState.Modified || entry.State == EntityState.Deleted))
-            {
-                throw new InvalidOperationException("No se permite modificar ni eliminar el historial financiero.");
-            }
-        }
-
         return _context.SaveChangesAsync(cancellationToken);
     }
 

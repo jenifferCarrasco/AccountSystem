@@ -12,6 +12,7 @@ public class PersistenceTests
     private static ServiceProvider CreateProvider()
     {
         return new ServiceCollection()
+            .AddScoped<ICurrentUser, TestCurrentUser>()
             .AddInfrastructure("Server=localhost;Database=AccountSystemTestsDb;Integrated Security=True")
             .BuildServiceProvider(validateScopes: true);
     }

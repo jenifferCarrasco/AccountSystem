@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using AccountSystem.Application.Abstractions;
 using AccountSystem.Application.Common;
 using AccountSystem.Domain.Common.Entities;
+using AccountSystem.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
 namespace AccountSystem.Infrastructure.Persistence.Repositories;
@@ -17,16 +18,25 @@ internal class EfRepository<TEntity> : IRepositoryAsync<TEntity> where TEntity :
 
     private DbSet<TEntity> Entities => _context.Set<TEntity>();
 
+    private IQueryable<TEntity> ReadOnly()
+    {
+        var query = Entities.AsNoTracking();
+        if (typeof(TEntity) == typeof(Transfer) || typeof(TEntity) == typeof(Transaction))
+            return query.WithHistoricalAccounts();
+
+        return query;
+    }
+
     public Task<bool> AnyAsync(Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default)
     {
-        return Entities.AsNoTracking().AnyAsync(predicate, cancellationToken);
+        return ReadOnly().AnyAsync(predicate, cancellationToken);
     }
 
     public Task<TResult?> FindAsync<TResult>(Expression<Func<TEntity, bool>> predicate,
         Expression<Func<TEntity, TResult>> projection, CancellationToken cancellationToken = default)
         where TResult : class
     {
-        return Entities.AsNoTracking().Where(predicate).Select(projection)
+        return ReadOnly().Where(predicate).Select(projection)
             .SingleOrDefaultAsync(cancellationToken);
     }
 
@@ -40,7 +50,7 @@ internal class EfRepository<TEntity> : IRepositoryAsync<TEntity> where TEntity :
         if (number < 1 || size < 1 || size > 100 || (long)(number - 1) * size > int.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(pagination), "La página o su tamaño están fuera del rango permitido.");
 
-        var query = Entities.AsNoTracking().Where(predicate);
+        var query = ReadOnly().Where(predicate);
         var total = await query.LongCountAsync(cancellationToken);
         var items = await order(query).Skip((number - 1) * size).Take(size)
             .Select(projection).ToListAsync(cancellationToken);

@@ -1,11 +1,11 @@
 using System.Security.Claims;
 using AccountSystem.Application.Abstractions;
+using AccountSystem.Application.Common;
 
 namespace AccountSystem.API.Security;
 
 internal class HttpCurrentUser : ICurrentUser
 {
-    private static readonly Guid SeedUserId = Guid.Parse("00000000-0000-0000-0000-000000000001");
     internal const string UserIdClaim = "accountsystem_user_id";
     private readonly IHttpContextAccessor _httpContextAccessor;
 
@@ -32,7 +32,7 @@ internal class HttpCurrentUser : ICurrentUser
     internal static Guid? GetUserId(ClaimsPrincipal? principal)
     {
         var ids = principal?.FindAll(UserIdClaim).Take(2).ToArray();
-        if (ids?.Length == 1 && Guid.TryParse(ids[0].Value, out var id) && id != Guid.Empty && id != SeedUserId)
+        if (ids?.Length == 1 && Guid.TryParse(ids[0].Value, out var id) && UserIdentity.IsValid(id))
         {
             return id;
         }
