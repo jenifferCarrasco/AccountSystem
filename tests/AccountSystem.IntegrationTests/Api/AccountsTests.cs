@@ -92,6 +92,7 @@ public class AccountsTests
     [InlineData("pageSize=101")]
     [InlineData("pageNumber=2147483647&pageSize=2")]
     [InlineData("isActive=invalid")]
+    [InlineData("customerId=00000000-0000-0000-0000-000000000000")]
     [InlineData("accountNumber=123456789012345678901")]
     public async Task RejectsInvalidParameters(string parameters)
     {
@@ -122,6 +123,7 @@ public class AccountsTests
             return db;
         }));
         using var client = factory.CreateClient();
+        Guid onlyDeletedCustomerId;
         await using (var db = new AccountDbContext(options, TimeProvider.System, new TestCurrentUser()))
         {
             await db.Database.UseTransactionAsync(transaction);
@@ -139,6 +141,7 @@ public class AccountsTests
             }
             db.Accounts.Local.Single(x => x.AccountNumber == "0023").Customer.IsDelete = true;
             await db.SaveChangesAsync();
+            onlyDeletedCustomerId = db.Accounts.Local.Single(x => x.AccountNumber == "0022").CustomerId;
         }
 
         Authenticate(client, "Administrator");
@@ -172,6 +175,14 @@ public class AccountsTests
             return page;
         }
 
+        var customerId = items[0].GetProperty("customerId").GetGuid();
+        var customerAccounts = await Read($"customerId={customerId}");
+        Assert.Equal(2, customerAccounts.TotalCount);
+        Assert.All(customerAccounts.Items, account => Assert.Equal(customerId, account.CustomerId));
+        Assert.Contains("[CustomerId] =", commands[1]);
+        var hidden = await Read($"customerId={onlyDeletedCustomerId}");
+        Assert.Empty(hidden.Items);
+        Assert.Equal(0, hidden.TotalCount);
         var second = await Read("pageNumber=2");
         Assert.Equal("0011", second.Items.First().AccountNumber);
         Assert.Equal("0020", second.Items.Last().AccountNumber);
@@ -190,7 +201,7 @@ public class AccountsTests
         var empty = await Read("customerName=Inexistente");
         Assert.Empty(empty.Items);
         Assert.Equal(0, empty.TotalPages);
-        var combined = await Read("accountNumber=%20000%20&customerName=%20cía%20Ve%20&isActive=false&pageSize=1");
+        var combined = await Read($"customerId={customerId}&accountNumber=%20000%20&customerName=%20cía%20Ve%20&isActive=false&pageSize=1");
         Assert.Equal("0002", Assert.Single(combined.Items).AccountNumber);
         Assert.Contains("WHERE", commands[1]);
         Assert.True(commands[1].LastIndexOf("WHERE", StringComparison.Ordinal) < commands[1].IndexOf("OFFSET", StringComparison.Ordinal));

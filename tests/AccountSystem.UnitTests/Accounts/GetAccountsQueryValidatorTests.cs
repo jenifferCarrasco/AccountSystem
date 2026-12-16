@@ -17,6 +17,15 @@ public class GetAccountsQueryValidatorTests
         Assert.True(_validator.Validate(query).IsValid);
     }
 
+    [Fact]
+    public void CustomerIdIsOptionalButCannotBeEmpty()
+    {
+        var query = new GetAccountsQuery { CustomerId = Guid.Empty };
+        Assert.Equal("CustomerId", Assert.Single(_validator.Validate(query).Errors).PropertyName);
+        query.CustomerId = Guid.NewGuid();
+        Assert.True(_validator.Validate(query).IsValid);
+    }
+
     [Theory]
     [InlineData(0, 10, false)]
     [InlineData(1, 0, false)]

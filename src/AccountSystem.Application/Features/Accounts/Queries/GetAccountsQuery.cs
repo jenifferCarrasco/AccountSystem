@@ -28,6 +28,7 @@ public class GetAccountsQueryHandler : IRequestHandler<GetAccountsQuery, Page<Ac
 
         return _repository.ListAsync(account =>
             !account.Customer.IsDelete &&
+            (request.CustomerId == null || account.CustomerId == request.CustomerId) &&
             (request.IsActive == null || account.IsActive == request.IsActive) &&
             (string.IsNullOrEmpty(number) || account.AccountNumber.Contains(number)) &&
             (string.IsNullOrEmpty(name) ||
