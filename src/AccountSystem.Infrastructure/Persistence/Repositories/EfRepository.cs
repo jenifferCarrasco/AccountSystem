@@ -32,6 +32,13 @@ internal class EfRepository<TEntity> : IRepositoryAsync<TEntity> where TEntity :
         return ReadOnly().AnyAsync(predicate, cancellationToken);
     }
 
+    public Task<bool> AnyIncludingDeletedAsync(Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default)
+    {
+        return Entities.AsNoTracking()
+            .WithHistoricalAccounts()
+            .AnyAsync(predicate, cancellationToken);
+    }
+
     public Task<TResult?> FindAsync<TResult>(Expression<Func<TEntity, bool>> predicate,
         Expression<Func<TEntity, TResult>> projection, CancellationToken cancellationToken = default)
         where TResult : class

@@ -8,6 +8,8 @@ public interface IRepositoryAsync<TEntity> where TEntity : BaseEntity
 {
     Task<bool> AnyAsync(Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default);
 
+    Task<bool> AnyIncludingDeletedAsync(Expression<Func<TEntity, bool>> predicate, CancellationToken cancellationToken = default);
+
     Task<TResult?> FindAsync<TResult>(Expression<Func<TEntity, bool>> predicate,
         Expression<Func<TEntity, TResult>> projection, CancellationToken cancellationToken = default)
         where TResult : class;
