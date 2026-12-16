@@ -1,4 +1,6 @@
+using AccountSystem.Application.Abstractions;
 using AccountSystem.Infrastructure.Persistence;
+using AccountSystem.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -12,6 +14,8 @@ public static class DependencyInjection
             throw new InvalidOperationException("Configure la cadena de conexión 'AccountSystem'.");
 
         services.AddDbContext<AccountDbContext>(options => options.UseSqlServer(connectionString));
+        services.AddScoped(typeof(IRepositoryAsync<>), typeof(EfRepository<>));
+        services.AddScoped<IUnitOfWork, UnitOfWork>();
         return services;
     }
 }
