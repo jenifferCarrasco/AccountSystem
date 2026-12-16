@@ -15,6 +15,13 @@ public class CreateTransferCommandValidatorTests
         Amount = 1m
     };
 
+    [Fact]
+    public void RejectsEmptyIdempotencyKey()
+    {
+        var result = _validator.Validate(new CreateTransferCommand(_input, Guid.Empty));
+        Assert.Equal("IdempotencyKey", Assert.Single(result.Errors).PropertyName);
+    }
+
     [Theory]
     [InlineData("0", false)]
     [InlineData("-1", false)]
@@ -27,7 +34,7 @@ public class CreateTransferCommandValidatorTests
     public void ValidatesAmountWithoutRounding(string value, bool valid)
     {
         _input.Amount = decimal.Parse(value, CultureInfo.InvariantCulture);
-        Assert.Equal(valid, _validator.Validate(new CreateTransferCommand(_input)).IsValid);
+        Assert.Equal(valid, _validator.Validate(new CreateTransferCommand(_input, Guid.NewGuid())).IsValid);
     }
 
     [Theory]
@@ -39,7 +46,7 @@ public class CreateTransferCommandValidatorTests
         var id = Guid.NewGuid();
         _input.SourceAccountId = emptySource ? Guid.Empty : id;
         _input.DestinationAccountId = emptyDestination ? Guid.Empty : id;
-        Assert.False(_validator.Validate(new CreateTransferCommand(_input)).IsValid);
+        Assert.False(_validator.Validate(new CreateTransferCommand(_input, Guid.NewGuid())).IsValid);
     }
 
     [Theory]
@@ -48,6 +55,6 @@ public class CreateTransferCommandValidatorTests
     public void LimitsOptionalDescription(int length, bool valid)
     {
         _input.Description = new string('a', length);
-        Assert.Equal(valid, _validator.Validate(new CreateTransferCommand(_input)).IsValid);
+        Assert.Equal(valid, _validator.Validate(new CreateTransferCommand(_input, Guid.NewGuid())).IsValid);
     }
 }

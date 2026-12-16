@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddDbContext<AccountDbContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped(typeof(IRepositoryAsync<>), typeof(EfRepository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddSingleton<ITransferConflictDetector, TransferConflictDetector>();
         return services;
     }
 }

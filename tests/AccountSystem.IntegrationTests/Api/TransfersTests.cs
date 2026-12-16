@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AccountSystem.API.Security;
 using AccountSystem.Application.Abstractions;
 using AccountSystem.Application.Features.Transfers;
@@ -25,6 +26,7 @@ public class TransfersTests : IAsyncLifetime
     private const string Connection = @"Server=localhost\SQLEXPRESS;Database=AccountSystemTestsDb;Integrated Security=True;Encrypt=True;TrustServerCertificate=True";
     private const string Url = "/api/transfers";
     private readonly Guid _user = Guid.NewGuid();
+    private readonly Guid _otherUser = Guid.NewGuid();
     private readonly DevelopmentJwtTestTokens _tokens = new DevelopmentJwtTestTokens();
     private readonly ConcurrentQueue<string> _commands = new ConcurrentQueue<string>();
     private readonly ITestOutputHelper _output;
@@ -46,10 +48,10 @@ public class TransfersTests : IAsyncLifetime
         if (!_seeded)
             return;
 
-        // Solo registros creados por el usuario único de esta prueba en AccountSystemTestsDb.
+        // Solo registros creados por los usuarios únicos de esta prueba en AccountSystemTestsDb.
         await using var cleanup = await db.Database.BeginTransactionAsync();
-        await db.Transactions.Where(x => x.CreatedById == _user).ExecuteDeleteAsync();
-        await db.Transfers.Where(x => x.CreatedById == _user).ExecuteDeleteAsync();
+        await db.Transactions.Where(x => x.CreatedById == _user || x.CreatedById == _otherUser).ExecuteDeleteAsync();
+        await db.Transfers.Where(x => x.CreatedById == _user || x.CreatedById == _otherUser).ExecuteDeleteAsync();
         await db.Accounts.IgnoreQueryFilters().Where(x => x.CreatedById == _user).ExecuteDeleteAsync();
         await db.Customers.IgnoreQueryFilters().Where(x => x.CreatedById == _user).ExecuteDeleteAsync();
         await cleanup.CommitAsync();
@@ -74,10 +76,10 @@ public class TransfersTests : IAsyncLifetime
         });
     }
 
-    private void Authenticate(HttpClient client, string role = "Operator")
+    private void Authenticate(HttpClient client, string role = "Operator", Guid? user = null)
     {
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            _tokens.Create(role, _user.ToString()));
+            _tokens.Create(role, (user ?? _user).ToString()));
     }
 
     private static Account NewAccount(decimal balance = 100m)
@@ -103,6 +105,47 @@ public class TransfersTests : IAsyncLifetime
         return new TransferInput { SourceAccountId = source.Id, DestinationAccountId = destination.Id, Amount = amount };
     }
 
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, object input, Guid? key = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Url) { Content = JsonContent.Create(input) };
+        request.Headers.Add("Idempotency-Key", (key ?? Guid.NewGuid()).ToString());
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task OpenApiDocumentsRequiredIdempotencyHeader()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
+        var post = document.GetProperty("paths").GetProperty(Url).GetProperty("post");
+        var header = post.GetProperty("parameters").EnumerateArray()
+            .Single(x => x.GetProperty("name").GetString() == "Idempotency-Key");
+        Assert.Equal("header", header.GetProperty("in").GetString());
+        Assert.True(header.GetProperty("required").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("incorrecta")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    public async Task RejectsMissingOrInvalidHeader(string? key)
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        Authenticate(client);
+        if (key != null)
+            client.DefaultRequestHeaders.Add("Idempotency-Key", key);
+        var input = new TransferInput { SourceAccountId = Guid.NewGuid(), DestinationAccountId = Guid.NewGuid(), Amount = 1m };
+        using var response = await client.PostAsJsonAsync(Url, input);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("La solicitud contiene errores de validación.", body.GetProperty("title").GetString());
+        var error = Assert.Single(body.GetProperty("errors").EnumerateObject());
+        Assert.Contains(error.Name, new[] { "Idempotency-Key", "IdempotencyKey" });
+        Assert.Empty(_commands);
+    }
+
     [Theory]
     [InlineData(null, 401)]
     [InlineData("Guest", 403)]
@@ -113,7 +156,7 @@ public class TransfersTests : IAsyncLifetime
         using var client = factory.CreateClient();
         if (role != null)
             Authenticate(client, role);
-        using var response = await client.PostAsJsonAsync(Url, new TransferInput());
+        using var response = await PostAsync(client, new TransferInput());
         Assert.Equal(status, (int)response.StatusCode);
         Assert.Empty(_commands);
     }
@@ -129,7 +172,7 @@ public class TransfersTests : IAsyncLifetime
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
         Authenticate(client);
-        using var response = await client.PostAsJsonAsync(Url, new
+        using var response = await PostAsync(client, new
         {
             SourceAccountId = source.Id, DestinationAccountId = destination.Id, Amount = 10m,
             Id = suppliedId, TransferId = suppliedId, IdempotencyKey = suppliedId,
@@ -178,7 +221,8 @@ public class TransfersTests : IAsyncLifetime
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
         Authenticate(client, "Administrator");
-        using var response = await client.PostAsJsonAsync(Url, Input(source, destination, 100m));
+        var key = Guid.NewGuid();
+        using var response = await PostAsync(client, Input(source, destination, 100m), key);
         _output.WriteLine(await response.Content.ReadAsStringAsync());
         foreach (var sql in _commands)
             _output.WriteLine(sql);
@@ -188,6 +232,7 @@ public class TransfersTests : IAsyncLifetime
         var transfer = await _db.Transfers.Include(x => x.Transactions).SingleAsync(x => x.CreatedById == _user);
         Assert.NotEqual(Guid.Empty, transfer.Id);
         Assert.NotEqual(Guid.Empty, transfer.IdempotencyKey);
+        Assert.Equal(key, transfer.IdempotencyKey);
         Assert.Equal(transfer.Id, dto.Id);
         Assert.Equal(source.Id, dto.SourceAccountId);
         Assert.Equal(destination.Id, dto.DestinationAccountId);
@@ -251,13 +296,13 @@ public class TransfersTests : IAsyncLifetime
             var expected = account == missing || account == deleted ? 404 : 422;
             foreach (var input in new[] { Input(account, active), Input(active, account) })
             {
-                using var response = await client.PostAsJsonAsync(Url, input);
+                using var response = await PostAsync(client, input);
                 Assert.Equal(expected, (int)response.StatusCode);
             }
         }
         foreach (var amount in new[] { 101m, 1m })
         {
-            using var response = await client.PostAsJsonAsync(Url, Input(active, full, amount));
+            using var response = await PostAsync(client, Input(active, full, amount));
             Assert.Equal(422, (int)response.StatusCode);
             var json = await response.Content.ReadAsStringAsync();
             Assert.Contains(amount > 100 ? "fondos" : "máximo", json);
@@ -300,7 +345,7 @@ public class TransfersTests : IAsyncLifetime
         using var factory = CreateFactory(new InvalidMovement());
         using var client = factory.CreateClient();
         Authenticate(client);
-        using var response = await client.PostAsJsonAsync(Url, Input(source, destination));
+        using var response = await PostAsync(client, Input(source, destination));
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.DoesNotContain("CK_Transactions_Amount", await response.Content.ReadAsStringAsync());
         await AssertUnchanged(source, destination);
@@ -328,11 +373,195 @@ public class TransfersTests : IAsyncLifetime
         using var factory = CreateFactory(failure);
         using var client = factory.CreateClient();
         Authenticate(client);
-        using var response = await client.PostAsJsonAsync(Url, Input(source, destination));
+        var key = Guid.NewGuid();
+        using var response = await PostAsync(client, Input(source, destination), key);
         Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.DoesNotContain("Fallo de prueba", await response.Content.ReadAsStringAsync());
         Assert.Equal(5, failure.Written);
         await AssertUnchanged(source, destination);
+
+        using var healthyFactory = CreateFactory();
+        using var retryClient = healthyFactory.CreateClient();
+        Authenticate(retryClient);
+        using var retry = await PostAsync(retryClient, Input(source, destination), key);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        Assert.Equal(1, await _db.Transfers.CountAsync(x => x.CreatedById == _user && x.IdempotencyKey == key));
+        Assert.Equal(2, await _db.Transactions.CountAsync(x => x.CreatedById == _user));
+    }
+
+    [SqlServerFact]
+    public async Task ReplaysOriginalBalancesAfterFurtherTransfersAndAccountClosure()
+    {
+        var a = NewAccount();
+        var b = NewAccount();
+        await Seed(a, b);
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        Authenticate(client);
+        var key = Guid.NewGuid();
+        var input = Input(a, b);
+        using var first = await PostAsync(client, input, key);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var original = await first.Content.ReadFromJsonAsync<TransferDto>();
+        Assert.NotNull(original);
+        Assert.Equal(75m, original.SourceBalanceAfter);
+        Assert.Equal(125m, original.DestinationBalanceAfter);
+        _output.WriteLine(await first.Content.ReadAsStringAsync());
+
+        foreach (var description in new[] { "", "   ", null })
+        {
+            input.Description = description;
+            _commands.Clear();
+            using var replay = await PostAsync(client, input, key);
+            Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+            Assert.Equivalent(original, await replay.Content.ReadFromJsonAsync<TransferDto>(), true);
+            Assert.Single(_commands);
+        }
+        _output.WriteLine(_commands.Single());
+        Assert.Equal(1, await _db.Transfers.CountAsync(x => x.CreatedById == _user));
+        Assert.Equal(2, await _db.Transactions.CountAsync(x => x.CreatedById == _user));
+        using var second = await PostAsync(client, Input(a, b, 75));
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var source = await _db.Accounts.Include(x => x.Customer).SingleAsync(x => x.Id == a.Id);
+        Assert.Equal(0m, source.Balance);
+        Assert.Equal(200m, await _db.Accounts.Where(x => x.Id == b.Id).Select(x => x.Balance).SingleAsync());
+        source.IsActive = false;
+        await _db.SaveChangesAsync();
+        using var inactive = await PostAsync(client, input, key);
+        Assert.Equal(HttpStatusCode.OK, inactive.StatusCode);
+        Assert.Equivalent(original, await inactive.Content.ReadFromJsonAsync<TransferDto>(), true);
+        _db.Remove(source);
+        _db.Remove(source.Customer);
+        await _db.SaveChangesAsync();
+        using var closed = await PostAsync(client, input, key);
+        Assert.Equal(HttpStatusCode.OK, closed.StatusCode);
+        Assert.Equivalent(original, await closed.Content.ReadFromJsonAsync<TransferDto>(), true);
+        Assert.Equal(2, await _db.Transfers.CountAsync(x => x.CreatedById == _user));
+        Assert.Equal(4, await _db.Transactions.CountAsync(x => x.CreatedById == _user));
+    }
+
+    [SqlServerFact]
+    public async Task RejectsChangesToAnyOriginalFieldBeforeCheckingAccounts()
+    {
+        var a = NewAccount();
+        var b = NewAccount();
+        await Seed(a, b);
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        Authenticate(client);
+        var key = Guid.NewGuid();
+        var input = Input(a, b);
+        input.Description = "Pago";
+        using var first = await PostAsync(client, input, key);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var missing = new Account { Id = Guid.NewGuid() };
+        var changes = new[] { Input(a, b, 26), Input(missing, b), Input(a, missing), Input(a, b), Input(a, b) };
+        foreach (var changed in changes)
+            changed.Description = "Pago";
+        changes[3].Description = "pago";
+        changes[4].Description = "Pago ";
+        foreach (var changed in changes)
+        {
+            using var conflict = await PostAsync(client, changed, key);
+            Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+            Assert.Contains("datos diferentes", await conflict.Content.ReadAsStringAsync());
+        }
+        Assert.Equal(1, await _db.Transfers.CountAsync(x => x.CreatedById == _user));
+        Assert.Equal(2, await _db.Transactions.CountAsync(x => x.CreatedById == _user));
+    }
+
+    [SqlServerFact]
+    public async Task SameKeyIsIndependentForDifferentUsers()
+    {
+        var a = NewAccount();
+        var b = NewAccount();
+        await Seed(a, b);
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var key = Guid.NewGuid();
+        var input = Input(a, b);
+        foreach (var user in new[] { _user, _otherUser, _user, _otherUser })
+        {
+            Authenticate(client, user: user);
+            using var response = await PostAsync(client, input, key);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<TransferDto>();
+            Assert.NotNull(result);
+            var saved = await _db.Transfers.SingleAsync(x => x.CreatedById == user && x.IdempotencyKey == key);
+            Assert.Equal(saved.Id, result.Id);
+            Assert.Equal(user == _user ? 75m : 50m, result.SourceBalanceAfter);
+        }
+        Assert.Equal(2, await _db.Transfers.CountAsync(x => x.IdempotencyKey == key));
+        Assert.Equal(4, await _db.Transactions.CountAsync(x => x.AccountId == a.Id || x.AccountId == b.Id));
+    }
+
+    [SqlServerFact]
+    public async Task OtherUniqueIndexesAreNotIdempotencyConflicts()
+    {
+        var a = NewAccount();
+        await Seed(a);
+        var duplicate = NewAccount();
+        duplicate.AccountNumber = a.AccountNumber;
+        _db.Add(duplicate);
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => _db.SaveChangesAsync());
+        Assert.Contains("UX_Accounts_AccountNumber", error.InnerException!.Message);
+        using var factory = CreateFactory();
+        var detector = factory.Services.GetRequiredService<ITransferConflictDetector>();
+        Assert.False(detector.IsConflict(error));
+        Assert.True(detector.IsConflict(new DbUpdateConcurrencyException()));
+    }
+
+    [SqlServerFact]
+    public Task ConcurrentIdenticalRequestsReturnTheSameTransfer() => RaceWithSameKey(true, true);
+
+    [SqlServerFact]
+    public Task ConcurrentDifferentRequestsHitUniqueIndexAndReturnConflict() => RaceWithSameKey(false, false);
+
+    [SqlServerFact]
+    public Task ConcurrentDifferentAmountsReturnKeyConflictAfterRowVersionConflict() => RaceWithSameKey(true, false);
+
+    private async Task RaceWithSameKey(bool sameAccounts, bool identical)
+    {
+        var a = NewAccount();
+        var b = NewAccount();
+        var c = NewAccount();
+        var d = NewAccount();
+        await Seed(a, b, c, d);
+        var gate = new ConcurrentSaves();
+        using var factory = CreateFactory(gate);
+        using var client = factory.CreateClient();
+        Authenticate(client);
+        var key = Guid.NewGuid();
+        // Cuentas disjuntas fuerzan la colisión del índice sin compartir RowVersion.
+        var second = sameAccounts ? Input(a, b, identical ? 25m : 30m) : Input(c, d);
+        var responses = await Task.WhenAll(PostAsync(client, Input(a, b), key), PostAsync(client, second, key));
+        using var one = responses[0];
+        using var two = responses[1];
+        Assert.Equal(2, gate.Connections.Values.Distinct().Count());
+        _output.WriteLine($"HTTP {(int)one.StatusCode} / {(int)two.StatusCode}");
+        if (identical)
+        {
+            Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+            var original = await one.Content.ReadFromJsonAsync<TransferDto>();
+            Assert.NotNull(original);
+            Assert.Equivalent(original, await two.Content.ReadFromJsonAsync<TransferDto>(), true);
+        }
+        else
+        {
+            Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);
+            var conflict = Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Conflict);
+            Assert.Contains("datos diferentes", await conflict.Content.ReadAsStringAsync());
+        }
+        var saved = await _db.Transfers.SingleAsync(x => x.CreatedById == _user);
+        Assert.Equal(key, saved.IdempotencyKey);
+        var movements = await _db.Transactions.Where(x => x.CreatedById == _user).ToListAsync();
+        Assert.Equal(2, movements.Count);
+        Assert.All(movements, x => Assert.Equal(saved.Id, x.TransferId));
+        var balances = await _db.Accounts.Where(x => x.CreatedById == _user).ToListAsync();
+        Assert.Equal(4, balances.Count);
+        foreach (var account in balances)
+            Assert.Equal(account.Id == saved.SourceAccountId ? 100m - saved.Amount :
+                account.Id == saved.DestinationAccountId ? 100m + saved.Amount : 100m, account.Balance);
     }
 
     // Espera a que las dos solicitudes lean la misma versión antes de permitir las escrituras.
@@ -377,7 +606,7 @@ public class TransfersTests : IAsyncLifetime
         var second = sameSource ? Input(a, c, 80) : sameDestination ? Input(c, b, 80) : Input(b, a, 80);
         first.Description = "Primera";
         second.Description = "Segunda";
-        var responses = await Task.WhenAll(client.PostAsJsonAsync(Url, first), client.PostAsJsonAsync(Url, second));
+        var responses = await Task.WhenAll(PostAsync(client, first), PostAsync(client, second));
         using var one = responses[0];
         using var two = responses[1];
         _output.WriteLine($"HTTP {(int)one.StatusCode} / {(int)two.StatusCode}");

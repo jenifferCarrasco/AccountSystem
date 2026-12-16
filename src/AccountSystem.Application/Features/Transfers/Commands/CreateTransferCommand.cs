@@ -10,10 +10,12 @@ namespace AccountSystem.Application.Features.Transfers.Commands;
 public class CreateTransferCommand : IRequest<TransferDto>
 {
     public TransferInput Input { get; }
+    public Guid IdempotencyKey { get; }
 
-    public CreateTransferCommand(TransferInput input)
+    public CreateTransferCommand(TransferInput input, Guid idempotencyKey)
     {
         Input = input;
+        IdempotencyKey = idempotencyKey;
     }
 }
 
@@ -25,21 +27,30 @@ public class CreateTransferCommandHandler : IRequestHandler<CreateTransferComman
     private readonly IRepositoryAsync<Transfer> _transfers;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
+    private readonly ICurrentUser _currentUser;
+    private readonly ITransferConflictDetector _conflicts;
 
     public CreateTransferCommandHandler(IRepositoryAsync<Account> accounts,
         IRepositoryAsync<Customer> customers, IRepositoryAsync<Transfer> transfers,
-        IUnitOfWork unitOfWork, IMapper mapper)
+        IUnitOfWork unitOfWork, IMapper mapper, ICurrentUser currentUser, ITransferConflictDetector conflicts)
     {
         _accounts = accounts;
         _customers = customers;
         _transfers = transfers;
         _unitOfWork = unitOfWork;
         _mapper = mapper;
+        _currentUser = currentUser;
+        _conflicts = conflicts;
     }
 
     public async Task<TransferDto> Handle(CreateTransferCommand request, CancellationToken cancellationToken)
     {
         var input = request.Input;
+        var userId = _currentUser.UserId
+            ?? throw new UnauthorizedAccessException("Se requiere un usuario autenticado.");
+        var existing = await FindTransferAsync(request, userId, cancellationToken);
+        if (existing != null)
+            return existing;
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
 
@@ -53,9 +64,8 @@ public class CreateTransferCommandHandler : IRequestHandler<CreateTransferComman
             destination.Balance += input.Amount;
 
             var transfer = _mapper.Map<Transfer>(input);
-            // Clave interna temporal hasta recibir la clave del consumidor en la etapa 14.
-            transfer.IdempotencyKey = Guid.NewGuid();
-            transfer.Description = string.IsNullOrWhiteSpace(input.Description) ? null : input.Description;
+            transfer.IdempotencyKey = request.IdempotencyKey;
+            transfer.Description = NormalizeDescription(input.Description);
             transfer.Transactions.Add(new Transaction
             {
                 AccountId = source.Id,
@@ -84,11 +94,57 @@ public class CreateTransferCommandHandler : IRequestHandler<CreateTransferComman
             await _unitOfWork.CommitTransactionAsync(CancellationToken.None);
             return result;
         }
-        catch
+        catch (Exception exception)
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+
+            // Otra solicitud pudo confirmar después de la búsqueda inicial y antes de leer las cuentas.
+            if (_conflicts.IsConflict(exception) || exception is BusinessException or NotFoundException)
+            {
+                existing = await FindTransferAsync(request, userId, cancellationToken);
+                if (existing != null)
+                    return existing;
+            }
+
             throw;
         }
+    }
+
+    private async Task<TransferDto?> FindTransferAsync(CreateTransferCommand request, Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var transfer = await _transfers.FindAsync(
+            x => x.CreatedById == userId && x.IdempotencyKey == request.IdempotencyKey,
+            x => new TransferDto
+            {
+                Id = x.Id,
+                SourceAccountId = x.SourceAccountId,
+                DestinationAccountId = x.DestinationAccountId,
+                Amount = x.Amount,
+                Description = x.Description,
+                Date = x.CreatedDate,
+                SourceBalanceAfter = x.Transactions.Where(t => t.Type == TransactionType.Debit)
+                    .Select(t => t.BalanceAfter).Single(),
+                DestinationBalanceAfter = x.Transactions.Where(t => t.Type == TransactionType.Credit)
+                    .Select(t => t.BalanceAfter).Single()
+            }, cancellationToken);
+
+        if (transfer == null)
+            return null;
+
+        var input = request.Input;
+        if (transfer.SourceAccountId != input.SourceAccountId ||
+            transfer.DestinationAccountId != input.DestinationAccountId ||
+            transfer.Amount != input.Amount ||
+            NormalizeDescription(transfer.Description) != NormalizeDescription(input.Description))
+            throw new ConflictException("La clave de idempotencia ya se utilizó con datos diferentes.");
+
+        return transfer;
+    }
+
+    private static string? NormalizeDescription(string? description)
+    {
+        return string.IsNullOrWhiteSpace(description) ? null : description;
     }
 
     private async Task<(Account Source, Account Destination)> GetActiveAccountsAsync(

@@ -7,6 +7,8 @@ public class CreateTransferCommandValidator : AbstractValidator<CreateTransferCo
 {
     public CreateTransferCommandValidator()
     {
+        RuleFor(x => x.IdempotencyKey).NotEmpty()
+            .WithMessage("El encabezado Idempotency-Key es obligatorio y debe contener un GUID distinto de cero.");
         RuleFor(x => x.Input.SourceAccountId).NotEmpty()
             .WithMessage("La cuenta de origen es obligatoria.");
         RuleFor(x => x.Input.DestinationAccountId).NotEmpty()
