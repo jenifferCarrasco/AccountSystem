@@ -47,14 +47,28 @@ public class PersistenceTests
     }
 
     [Fact]
-    public async Task CommitAndRollbackRequireAnActiveTransaction()
+    public async Task CommitRequiresAnActiveTransaction()
     {
         using var provider = CreateProvider();
         using var scope = provider.CreateScope();
         var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => unit.CommitTransactionAsync());
-        await Assert.ThrowsAsync<InvalidOperationException>(() => unit.RollbackTransactionAsync());
+    }
+
+    [Fact]
+    public async Task RollbackWithoutTransactionLeavesTrackedChangesIntact()
+    {
+        using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        var context = scope.ServiceProvider.GetRequiredService<AccountDbContext>();
+        var account = new Account();
+        context.Accounts.Add(account);
+
+        await unit.RollbackTransactionAsync();
+
+        Assert.Equal(EntityState.Added, context.Entry(account).State);
     }
 
     [Fact]

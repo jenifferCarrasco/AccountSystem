@@ -29,13 +29,18 @@ internal class UnitOfWork : IUnitOfWork
     public async Task CommitTransactionAsync(CancellationToken cancellationToken = default)
     {
         var transaction = GetCurrentTransaction();
+
         await transaction.CommitAsync(cancellationToken);
         await transaction.DisposeAsync();
     }
 
     public async Task RollbackTransactionAsync(CancellationToken cancellationToken = default)
     {
-        var transaction = GetCurrentTransaction();
+        var transaction = _context.Database.CurrentTransaction;
+
+        if (transaction == null)
+            return;
+
         try
         {
             // La cancelación de la solicitud no debe interrumpir la reversión.
