@@ -4,7 +4,15 @@ API REST para consultar cuentas bancarias, consultar movimientos y realizar tran
 
 ## Estado actual
 
-La solución usa .NET 10, EF Core y JWT Bearer. Hay pruebas de integración de persistencia y seguridad. Aún no hay endpoints bancarios. La raíz de la API devuelve HTTP 404.
+La solución usa .NET 10, EF Core y JWT Bearer. La raíz de la API devuelve HTTP 404.
+
+## Consulta de cuentas
+
+`GET /api/accounts` requiere el rol Administrator u Operator. Devuelve las cuentas por número ascendente, con `pageNumber=1` y `pageSize=10` por defecto. El tamaño permitido es de 1 a 100.
+
+Puedes combinar búsquedas parciales por `accountNumber` y `customerName` con `isActive=true` o `isActive=false`. Si omites el estado, se incluyen ambos. Se excluyen las cuentas y los clientes eliminados lógicamente.
+
+Ejemplo con los datos iniciales: `GET /api/accounts?customerName=Ana%20Rosario&isActive=true`.
 
 ## Estructura
 
