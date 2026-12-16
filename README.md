@@ -22,7 +22,53 @@ Al quitar un cliente o una cuenta persistida, el contexto marca IsDelete, desact
 
 SaveChanges y SaveChangesAsync rechazan cambios y eliminaciones de movimientos y transferencias bajo seguimiento. ExecuteUpdate, ExecuteDelete y el SQL directo omiten ChangeTracker y estas protecciones. Restringe esos permisos en SQL Server antes de habilitar acceso externo.
 
-Las pruebas en memoria comprueban el comportamiento del contexto. Queda pendiente comprobar en SQL Server las restricciones, la concurrencia con RowVersion y las consultas históricas contra tablas reales.
+## SQL Server y datos de prueba
+
+El perfil Development usa SQL Express local con autenticación de Windows. Desde la raíz, elige **una** de las dos rutas para instalar el esquema. La API no ejecuta migraciones al arrancar.
+
+**Migraciones de EF Core** (ruta usada en desarrollo)
+
+```powershell
+dotnet tool restore
+dotnet restore AccountSystem.slnx
+dotnet ef database update --project src/AccountSystem.Infrastructure --startup-project src/AccountSystem.API --context AccountDbContext -- --environment Development
+```
+
+**Scripts SQL** (alternativa para instalar sin el SDK)
+
+```powershell
+sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d master -i Database/01_CreateDatabase.sql
+sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d AccountSystemDb -i Database/02_CreateSchema.sql
+```
+
+El segundo script actúa sobre la base seleccionada. Para regenerarlo desde las migraciones usa
+
+```powershell
+dotnet ef migrations script --idempotent -o Database/02_CreateSchema.sql --project src/AccountSystem.Infrastructure --startup-project src/AccountSystem.API --context AccountDbContext -- --environment Development
+```
+
+**Datos ficticios** (después de cualquiera de las dos rutas)
+
+```powershell
+sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -f 65001 -d AccountSystemDb -i Database/03_SeedData.sql
+```
+
+En DBeaver selecciona AccountSystemDb y ejecuta el script 03 como un solo lote. Si alguna tabla de negocio ya tiene datos, la carga se omite por completo. No repara cargas parciales. El usuario reservado de inicialización es `00000000-0000-0000-0000-000000000001`.
+
+La cuenta 1 abre con 50 000, las cuentas 29 y 30 con cero y el resto con 2 000 más 100 por su número de cuenta. El script procesa las 60 transferencias en orden cronológico y registra los saldos posteriores. Las cuentas 34 y 35 se cierran después de transferir sus fondos. Abre [VerifyData.sql](Database/VerifyData.sql) para consultar y conciliar la carga original antes de efectuar nuevas operaciones.
+
+### Pruebas con SQL Server
+
+Las pruebas relacionales apuntan exclusivamente a AccountSystemTestsDb en SQL Express local. En un equipo nuevo crea esa base vacía una vez y aplica el esquema generado.
+
+```powershell
+sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d master -Q "IF DB_ID('AccountSystemTestsDb') IS NULL EXEC('CREATE DATABASE AccountSystemTestsDb')"
+sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d AccountSystemTestsDb -i Database/02_CreateSchema.sql
+$env:ACCOUNT_SYSTEM_SQL_TESTS = '1'
+dotnet test AccountSystem.slnx
+```
+
+Cada prueba revierte su transacción. Si la variable no vale 1, estas tres pruebas se omiten.
 
 ## Ejecución local
 
