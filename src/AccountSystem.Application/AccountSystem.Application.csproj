@@ -8,6 +8,10 @@
 
   <ItemGroup>
     <ProjectReference Include="../AccountSystem.Domain/AccountSystem.Domain.csproj" />
+    <PackageReference Include="Mapster" Version="10.0.14" />
+    <PackageReference Include="MediatR" Version="12.5.0" />
+    <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="12.1.1" />
+    <InternalsVisibleTo Include="AccountSystem.UnitTests" />
   </ItemGroup>
 
 </Project>
