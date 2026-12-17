@@ -55,8 +55,11 @@ public class AccountsTests
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
         var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
-        var responses = document.GetProperty("paths").GetProperty("/api/accounts")
-            .GetProperty("get").GetProperty("responses");
+        var operation = document.GetProperty("paths").GetProperty("/api/accounts").GetProperty("get");
+        Assert.Equal(new[] { "AccountNumber", "CustomerIdentification", "IsActive", "PageNumber", "PageSize" },
+            operation.GetProperty("parameters").EnumerateArray()
+                .Select(parameter => parameter.GetProperty("name").GetString()).Order(StringComparer.Ordinal));
+        var responses = operation.GetProperty("responses");
         Assert.Equal(new[] { "200", "401", "403" },
             responses.EnumerateObject().Select(response => response.Name).Order());
         Assert.False(responses.GetProperty("200").TryGetProperty("content", out _));
@@ -92,7 +95,7 @@ public class AccountsTests
     [InlineData("pageSize=101")]
     [InlineData("pageNumber=2147483647&pageSize=2")]
     [InlineData("isActive=invalid")]
-    [InlineData("customerId=00000000-0000-0000-0000-000000000000")]
+    [InlineData("customerIdentification=123456789012345678901")]
     [InlineData("accountNumber=123456789012345678901")]
     public async Task RejectsInvalidParameters(string parameters)
     {
@@ -123,7 +126,6 @@ public class AccountsTests
             return db;
         }));
         using var client = factory.CreateClient();
-        Guid onlyDeletedCustomerId;
         await using (var db = new AccountDbContext(options, TimeProvider.System, new TestCurrentUser()))
         {
             await db.Database.UseTransactionAsync(transaction);
@@ -141,7 +143,6 @@ public class AccountsTests
             }
             db.Accounts.Local.Single(x => x.AccountNumber == "0023").Customer.IsDelete = true;
             await db.SaveChangesAsync();
-            onlyDeletedCustomerId = db.Accounts.Local.Single(x => x.AccountNumber == "0022").CustomerId;
         }
 
         Authenticate(client, "Administrator");
@@ -176,11 +177,13 @@ public class AccountsTests
         }
 
         var customerId = items[0].GetProperty("customerId").GetGuid();
-        var customerAccounts = await Read($"customerId={customerId}");
+        var customerAccounts = await Read("customerIdentification=CLI-01");
         Assert.Equal(2, customerAccounts.TotalCount);
         Assert.All(customerAccounts.Items, account => Assert.Equal(customerId, account.CustomerId));
-        Assert.Contains("[CustomerId] =", commands[1]);
-        var hidden = await Read($"customerId={onlyDeletedCustomerId}");
+        Assert.All(commands, sql => Assert.Contains("[Identification] =", sql));
+        Assert.Empty((await Read("customerIdentification=CLI-0")).Items);
+        Assert.Empty((await Read("customerIdentification=CLI-23")).Items);
+        var hidden = await Read("customerIdentification=CLI-22");
         Assert.Empty(hidden.Items);
         Assert.Equal(0, hidden.TotalCount);
         var second = await Read("pageNumber=2");
@@ -193,15 +196,15 @@ public class AccountsTests
         var partial = await Read("accountNumber=001");
         Assert.Equal(11, partial.TotalCount);
         Assert.Equal("0001", partial.Items.First().AccountNumber);
-        Assert.Equal(2, (await Read("customerName=Vega")).TotalCount);
-        Assert.Equal(2, (await Read("customerName=Lucía%20Vega")).TotalCount);
-        Assert.Equal(21, (await Read("accountNumber=&customerName=%20%20")).TotalCount);
+        Assert.Equal(2, (await Read("customerIdentification=%20CLI-01%20")).TotalCount);
+        Assert.Equal(21, (await Read("customerIdentification=")).TotalCount);
+        Assert.Equal(21, (await Read("accountNumber=&customerIdentification=%20%20")).TotalCount);
         Assert.Equal(20, (await Read("isActive=true")).TotalCount);
         Assert.Equal("0002", Assert.Single((await Read("isActive=false")).Items).AccountNumber);
-        var empty = await Read("customerName=Inexistente");
+        var empty = await Read("customerIdentification=Inexistente");
         Assert.Empty(empty.Items);
         Assert.Equal(0, empty.TotalPages);
-        var combined = await Read($"customerId={customerId}&accountNumber=%20000%20&customerName=%20cía%20Ve%20&isActive=false&pageSize=1");
+        var combined = await Read("customerIdentification=%20CLI-01%20&accountNumber=%20000%20&isActive=false&pageSize=1");
         Assert.Equal("0002", Assert.Single(combined.Items).AccountNumber);
         Assert.Contains("WHERE", commands[1]);
         Assert.True(commands[1].LastIndexOf("WHERE", StringComparison.Ordinal) < commands[1].IndexOf("OFFSET", StringComparison.Ordinal));

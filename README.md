@@ -107,13 +107,13 @@ Los cuatro endpoints requieren Administrator u Operator. Los GET aceptan `pageNu
 | Endpoint | Uso y filtros |
 |---|---|
 | `GET /api/customers` | Clientes por `identification` exacta (máximo 20 caracteres) e `isActive`. |
-| `GET /api/accounts` | Cuentas por `customerId`, `isActive` y coincidencias parciales de `accountNumber` o `customerName`. |
+| `GET /api/accounts` | Cuentas por `accountNumber` parcial, `customerIdentification` exacta (máximo 20 caracteres) e `isActive`. Se ignoran los espacios exteriores y las identificaciones vacías. |
 | `GET /api/accounts/{accountId}/transactions` | Movimientos por GUID de cuenta. Admite `startDate` y `endDate` en ISO 8601 y `type` (1 débito, 2 crédito). |
 | `POST /api/transfers` | Transfiere entre cuentas diferentes. Requiere el encabezado `Idempotency-Key`. |
 
 ### Ejemplo de transferencia
 
-**La operación cambia los saldos de la base conectada.** Con los datos iniciales, busca `GET /api/customers?identification=CLI-000000000001` y consulta las dos cuentas de Ana con `GET /api/accounts?customerId=10000000-0000-4000-8000-000000000001`.
+**La operación cambia los saldos de la base conectada.** Con los datos iniciales, busca `GET /api/customers?identification=CLI-000000000001` y consulta las dos cuentas de Ana con `GET /api/accounts?customerIdentification=CLI-000000000001`.
 
 Genera una clave con `[guid]::NewGuid().ToString()` en PowerShell. Pégala en `Idempotency-Key` de `POST /api/transfers` y envía este JSON.
 

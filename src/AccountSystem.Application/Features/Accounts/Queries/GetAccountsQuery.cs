@@ -24,15 +24,13 @@ public class GetAccountsQueryHandler : IRequestHandler<GetAccountsQuery, Page<Ac
     public Task<Page<AccountDto>> Handle(GetAccountsQuery request, CancellationToken cancellationToken)
     {
         var number = request.AccountNumber?.Trim();
-        var name = request.CustomerName?.Trim();
+        var identification = request.CustomerIdentification?.Trim();
 
         return _repository.ListAsync(account =>
             !account.Customer.IsDelete &&
-            (request.CustomerId == null || account.CustomerId == request.CustomerId) &&
             (request.IsActive == null || account.IsActive == request.IsActive) &&
             (string.IsNullOrEmpty(number) || account.AccountNumber.Contains(number)) &&
-            (string.IsNullOrEmpty(name) ||
-                (account.Customer.FirstName + " " + account.Customer.LastName).Contains(name)),
+            (string.IsNullOrEmpty(identification) || account.Customer.Identification == identification),
             query => query.OrderBy(account => account.AccountNumber),
             _mapper.From<Account>(null!).CreateProjectionExpression<AccountDto>(),
             request, cancellationToken);

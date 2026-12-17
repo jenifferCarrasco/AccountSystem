@@ -14,15 +14,14 @@ public class GetAccountsQueryValidatorTests
         Assert.Equal(1, query.PageNumber);
         Assert.Equal(10, query.PageSize);
         Assert.Null(query.IsActive);
+        Assert.Null(query.CustomerIdentification);
         Assert.True(_validator.Validate(query).IsValid);
     }
 
     [Fact]
-    public void CustomerIdIsOptionalButCannotBeEmpty()
+    public void BlankCustomerIdentificationIsAllowed()
     {
-        var query = new GetAccountsQuery { CustomerId = Guid.Empty };
-        Assert.Equal("CustomerId", Assert.Single(_validator.Validate(query).Errors).PropertyName);
-        query.CustomerId = Guid.NewGuid();
+        var query = new GetAccountsQuery { CustomerIdentification = new string(' ', 21) };
         Assert.True(_validator.Validate(query).IsValid);
     }
 
@@ -41,15 +40,15 @@ public class GetAccountsQueryValidatorTests
     }
 
     [Theory]
-    [InlineData(20, 201, true)]
-    [InlineData(21, 201, false)]
-    [InlineData(20, 202, false)]
-    public void ChecksTrimmedFilterLengths(int numberLength, int nameLength, bool valid)
+    [InlineData(20, 20, true)]
+    [InlineData(21, 20, false)]
+    [InlineData(20, 21, false)]
+    public void ChecksTrimmedFilterLengths(int numberLength, int identificationLength, bool valid)
     {
         var query = new GetAccountsQuery
         {
             AccountNumber = " " + new string('1', numberLength),
-            CustomerName = new string('A', nameLength) + " "
+            CustomerIdentification = new string('A', identificationLength) + " "
         };
         Assert.Equal(valid, _validator.Validate(query).IsValid);
     }
