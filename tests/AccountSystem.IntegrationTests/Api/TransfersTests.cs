@@ -90,7 +90,12 @@ public class TransfersTests : IAsyncLifetime
         {
             AccountNumber = Guid.NewGuid().ToString("N")[..20],
             Balance = balance,
-            Customer = new Customer { FirstName = "Ana", LastName = "Rosario" }
+            Customer = new Customer
+            {
+                Identification = Guid.NewGuid().ToString("N")[..20],
+                FirstName = "Ana",
+                LastName = "Rosario"
+            }
         };
     }
 

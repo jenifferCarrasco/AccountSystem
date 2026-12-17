@@ -127,13 +127,13 @@ public class AccountsTests
         await using (var db = new AccountDbContext(options, TimeProvider.System, new TestCurrentUser()))
         {
             await db.Database.UseTransactionAsync(transaction);
-            var customer = new Customer { FirstName = "Lucía", LastName = "Vega" };
+            var customer = new Customer { Identification = "CLI-01", FirstName = "Lucía", LastName = "Vega" };
             for (var n = 23; n >= 1; n--)
             {
                 db.Add(new Account
                 {
                     AccountNumber = n.ToString("D4"),
-                    Customer = n <= 2 ? customer : new Customer { FirstName = "Luis", LastName = "Santos" },
+                    Customer = n <= 2 ? customer : new Customer { Identification = $"CLI-{n:D2}", FirstName = "Luis", LastName = "Santos" },
                     Balance = n <= 21 ? n * 10.25m : 0m,
                     IsActive = n != 2 && n != 22,
                     IsDelete = n == 22

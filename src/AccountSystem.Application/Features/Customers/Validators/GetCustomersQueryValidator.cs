@@ -15,9 +15,7 @@ public class GetCustomersQueryValidator : AbstractValidator<GetCustomersQuery>
             .Must((query, number) => ((long)number - 1) * query.PageSize <= int.MaxValue)
             .WithMessage("El desplazamiento de la página excede el límite permitido.")
             .When(x => x.PageNumber > 0 && x.PageSize >= 1 && x.PageSize <= 100);
-        RuleFor(x => x.FirstName).Must(value => value == null || value.Trim().Length <= 100)
-            .WithMessage("El nombre admite hasta 100 caracteres.");
-        RuleFor(x => x.LastName).Must(value => value == null || value.Trim().Length <= 100)
-            .WithMessage("El apellido admite hasta 100 caracteres.");
+        RuleFor(x => x.Identification).Must(value => value == null || value.Trim().Length <= 20)
+            .WithMessage("La identificación admite hasta 20 caracteres.");
     }
 }

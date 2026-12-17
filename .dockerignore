@@ -1,0 +1,14 @@
+# Solo se envían los archivos necesarios para publicar la API.
+**
+!global.json
+!src/**/*.csproj
+!src/**/*.cs
+!src/AccountSystem.API/appsettings.json
+**/bin/
+**/obj/
+**/TestResults/
+**/coverage/
+**/.vs/
+**/.git/
+**/.env*
+**/*.local.cs

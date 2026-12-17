@@ -1,109 +1,144 @@
 # AccountSystem
 
-API REST para consultar cuentas bancarias, consultar movimientos y realizar transferencias.
+API REST para consultar clientes, cuentas y movimientos, y transferir fondos entre cuentas. SQL Server se ejecuta fuera del contenedor.
 
-## Estado actual
+**Tecnologías** · C#, .NET 10, ASP.NET Core, Entity Framework Core, SQL Server, MediatR, FluentValidation, Mapster, JWT, Swagger, Docker, xUnit y Coverlet.
 
-La solución usa .NET 10, EF Core y JWT Bearer. La raíz de la API devuelve HTTP 404.
+**Arquitectura** · En `src/`, API expone los endpoints, Application organiza consultas y comandos, Domain define las entidades e Infrastructure implementa la persistencia. Las pruebas unitarias y de integración están en `tests/`.
 
-## Consulta de cuentas
+## Requisitos
 
-`GET /api/accounts` requiere el rol Administrator u Operator. Devuelve las cuentas por número ascendente, con `pageNumber=1` y `pageSize=10` por defecto. El tamaño permitido es de 1 a 100.
+- SQL Server (probado en 2022 Express) y un cliente SQL compatible con `GO`.
+- SDK de .NET 10 estable, también para generar el JWT de desarrollo cuando uses Docker.
+- Para la opción Docker, un motor de contenedores Linux en ejecución.
 
-Puedes combinar búsquedas parciales por `accountNumber` y `customerName` con `isActive=true` o `isActive=false`. Si omites el estado, se incluyen ambos. Se excluyen las cuentas y los clientes eliminados lógicamente.
-
-Ejemplo con los datos iniciales: `GET /api/accounts?customerName=Ana%20Rosario&isActive=true`.
-
-## Estructura
-
-- src/AccountSystem.API expone la API HTTP.
-- src/AccountSystem.Application agrupa casos de uso y contratos.
-- src/AccountSystem.Domain contiene el modelo de dominio.
-- src/AccountSystem.Infrastructure implementa la persistencia.
-- tests/AccountSystem.UnitTests y tests/AccountSystem.IntegrationTests alojan las pruebas xUnit.
-
-## Auditoría e historial financiero
-
-En cada guardado con cambios, AccountDbContext usa la identidad autenticada y una sola hora UTC. Mantiene los datos de creación al actualizar. El identificador reservado de inicialización solo corresponde a scripts SQL.
-
-Al quitar un cliente o una cuenta persistida, el contexto marca IsDelete, desactiva el registro y actualiza su auditoría. La cuenta debe tener balance cero. Las consultas normales ocultan las bajas y conservan los registros inactivos. Para leer transferencias y movimientos con sus cuentas, usa las consultas sin seguimiento del repositorio. Estas omiten únicamente el filtro SoftDelete para conservar el historial. Una consulta directa con Include o una proyección sobre una relación obligatoria filtrada puede ocultar filas por el INNER JOIN.
-
-SaveChanges y SaveChangesAsync rechazan cambios y eliminaciones de movimientos y transferencias bajo seguimiento. ExecuteUpdate, ExecuteDelete y el SQL directo omiten ChangeTracker y estas protecciones. Restringe esos permisos en SQL Server antes de habilitar acceso externo.
-
-## SQL Server y datos de prueba
-
-El perfil Development usa SQL Express local con autenticación de Windows. Desde la raíz, elige **una** de las dos rutas para instalar el esquema. La API no ejecuta migraciones al arrancar.
-
-**Migraciones de EF Core** (ruta usada en desarrollo)
+Ejecuta los comandos en PowerShell desde la raíz del repositorio.
 
 ```powershell
-dotnet tool restore
-dotnet restore AccountSystem.slnx
-dotnet ef database update --project src/AccountSystem.Infrastructure --startup-project src/AccountSystem.API --context AccountDbContext -- --environment Development
+git clone --branch developer https://github.com/jenifferCarrasco/AccountSystem.git
+Set-Location AccountSystem
 ```
 
-**Scripts SQL** (alternativa para instalar sin el SDK)
+## 1. Crear la base de datos
+
+Conéctate a tu propia instancia con permisos de instalación. Ejecuta estos scripts en orden.
+
+| Base seleccionada | Script | Resultado |
+|---|---|---|
+| `master` | [01_CreateDatabase.sql](Database/01_CreateDatabase.sql) | Crea `AccountSystemDb` si no existe. |
+| `AccountSystemDb` | [02_CreateSchema.sql](Database/02_CreateSchema.sql) | Aplica el esquema y registra las migraciones. |
+| `AccountSystemDb` | [03_SeedData.sql](Database/03_SeedData.sql) | Carga datos ficticios en un solo lote si las cuatro tablas están vacías. |
+| `AccountSystemDb` | [VerifyData.sql](Database/VerifyData.sql) | Opcional. Comprueba saldos y movimientos sin modificar datos. |
+
+Una instalación nueva contiene 20 clientes, 35 cuentas, 60 transferencias y 120 movimientos. Los scripts no crean credenciales. La API necesita lectura en las cuatro tablas, inserción en `Transfers` y `Transactions` y actualización de `Balance`, `LastUpdatedById` y `LastUpdatedDate` en `Accounts`.
+
+## 2. Generar un JWT de desarrollo
+
+En el equipo anfitrión, elige **uno** de estos comandos. El token dura una hora. Copia el resultado para Swagger y conserva la clave en User Secrets.
 
 ```powershell
-sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d master -i Database/01_CreateDatabase.sql
-sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d AccountSystemDb -i Database/02_CreateSchema.sql
-```
-
-El segundo script actúa sobre la base seleccionada. Para regenerarlo desde las migraciones usa
-
-```powershell
-dotnet ef migrations script --idempotent -o Database/02_CreateSchema.sql --project src/AccountSystem.Infrastructure --startup-project src/AccountSystem.API --context AccountDbContext -- --environment Development
-```
-
-**Datos ficticios** (después de cualquiera de las dos rutas)
-
-```powershell
-sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -f 65001 -d AccountSystemDb -i Database/03_SeedData.sql
-```
-
-En DBeaver selecciona AccountSystemDb y ejecuta el script 03 como un solo lote. Si alguna tabla de negocio ya tiene datos, la carga se omite por completo. No repara cargas parciales. El usuario reservado de inicialización es `00000000-0000-0000-0000-000000000001`.
-
-La cuenta 1 abre con 50 000, las cuentas 29 y 30 con cero y el resto con 2 000 más 100 por su número de cuenta. El script procesa las 60 transferencias en orden cronológico y registra los saldos posteriores. Las cuentas 34 y 35 se cierran después de transferir sus fondos. Abre [VerifyData.sql](Database/VerifyData.sql) para consultar y conciliar la carga original antes de efectuar nuevas operaciones.
-
-### Pruebas con SQL Server
-
-Las pruebas relacionales apuntan exclusivamente a AccountSystemTestsDb en SQL Express local. En un equipo nuevo crea esa base vacía una vez y aplica el esquema generado.
-
-```powershell
-sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d master -Q "IF DB_ID('AccountSystemTestsDb') IS NULL EXEC('CREATE DATABASE AccountSystemTestsDb')"
-sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d AccountSystemTestsDb -i Database/02_CreateSchema.sql
-$env:ACCOUNT_SYSTEM_SQL_TESTS = '1'
-dotnet test AccountSystem.slnx
-```
-
-Cada prueba revierte su transacción. Si la variable no vale 1, estas tres pruebas se omiten.
-
-## Ejecución local
-
-Instala el SDK de .NET 10 y ejecuta desde la raíz del repositorio.
-
-```powershell
-dotnet restore AccountSystem.slnx
-dotnet build AccountSystem.slnx --no-restore
-dotnet test AccountSystem.slnx --no-build
-dotnet run --project src/AccountSystem.API --launch-profile http
-```
-
-El perfil HTTP usa http://localhost:5248. Para detener la API, pulsa Ctrl+C.
-
-## JWT y Swagger en desarrollo
-
-Desde la raíz, genera un token de una hora para el rol que quieras probar antes de iniciar la API.
-
-```powershell
+# Administrator
 dotnet user-jwts create --project src/AccountSystem.API --scheme DevelopmentJwt --issuer dotnet-user-jwts --audience http://localhost:5248 --name admin-local --claim "accountsystem_user_id=11111111-1111-4111-8111-111111111111" --role Administrator --valid-for 1h --output token
+
+# Operator
 dotnet user-jwts create --project src/AccountSystem.API --scheme DevelopmentJwt --issuer dotnet-user-jwts --audience http://localhost:5248 --name operator-local --claim "accountsystem_user_id=22222222-2222-4222-8222-222222222222" --role Operator --valid-for 1h --output token
 ```
 
-La herramienta guarda la clave de firma en los secretos locales del usuario. Mantén los tokens fuera del repositorio. Si la API ya estaba en ejecución, reiníciala tras crear la primera clave.
+## 3. Ejecutar la API
 
-Abre [Swagger](http://localhost:5248/swagger), pulsa **Authorize**, pega solo el token y confirma. Swagger añade el prefijo Bearer. La ruta de comprobación de identidad solo existe en las pruebas.
+Elige una de las dos opciones. En ambas, abre Swagger, pulsa **Authorize**, pega solo el JWT sin el prefijo `Bearer` y confirma. Usa **Try it out** y **Execute** para enviar solicitudes. Swagger está disponible en Development.
 
-## Proveedor externo
+### Opción A · Local
 
-Fuera de Development configura `ConnectionStrings__AccountSystem`, `Jwt__Authority` (HTTPS) y `Jwt__Audience`. El proveedor debe emitir un único `accountsystem_user_id` con un GUID válido distinto del vacío y del reservado para inicialización (`00000000-0000-0000-0000-000000000001`). BusinessAccess admite Administrator y Operator. El claim de roles predeterminado es `roles` y puede cambiarse con `Jwt__RoleClaimType`.
+El perfil `http` usa `localhost\SQLEXPRESS` y autenticación de Windows. Si coincide con tu entorno, omite este paso. Para otra instancia, define la conexión en la misma terminal con tu servidor, puerto y credenciales. Puedes usar `Integrated Security=True` en lugar de usuario y contraseña si utilizas autenticación de Windows.
+
+```powershell
+$env:ConnectionStrings__AccountSystem = 'Server=YOUR_SERVER,1433;Database=AccountSystemDb;User Id=YOUR_SQL_USER;Password=YOUR_SQL_PASSWORD;Encrypt=True;TrustServerCertificate=True'
+```
+
+```powershell
+dotnet restore AccountSystem.slnx
+dotnet run --project src/AccountSystem.API --launch-profile http
+```
+
+Abre [Swagger local](http://localhost:5248/swagger/index.html). Detén la API con Ctrl+C.
+
+### Opción B · Docker
+
+Comprueba que `docker version` muestre Server. Crea el archivo local una sola vez.
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edita `ConnectionStrings__AccountSystem` en `.env`. SQL Server debe aceptar conexiones TCP y el login SQL debe tener acceso a la base. Sustituye el puerto de ejemplo `1433` por el puerto real y usa tus propias credenciales.
+
+- Con Docker Desktop y SQL Server en el anfitrión, usa `host.docker.internal`. En Linux puedes añadir `--add-host=host.docker.internal:host-gateway` a `docker run`.
+- Para un servidor remoto usa su DNS o IP. Dentro del contenedor, `localhost` apunta al propio contenedor.
+- Mantén la audiencia `http://localhost:5248` del paso 2 aunque publiques la API en el puerto 8080. El contenedor lee la clave desde el archivo de desarrollo montado en modo de solo lectura. Usa un perfil sin otros secretos en ese archivo.
+
+```powershell
+$id = 'AccountSystem.API-92e4554b-85f0-49d3-843e-7bf6089f2cad'
+$dir = if ($env:APPDATA) { "$env:APPDATA/Microsoft/UserSecrets" } else { "$HOME/.microsoft/usersecrets" }
+$secret = (Resolve-Path "$dir/$id/secrets.json" -ErrorAction Stop).Path
+
+docker build -t accountsystem-api .
+docker run -d --name accountsystem-api `
+  -p 127.0.0.1:8080:8080 `
+  --env-file .env `
+  --mount "type=bind,source=$secret,target=/home/app/.microsoft/usersecrets/$id/secrets.json,readonly" `
+  accountsystem-api
+docker logs accountsystem-api
+```
+
+Abre [Swagger en Docker](http://localhost:8080/swagger/index.html). Si el montaje falla en Linux, comprueba que el usuario del contenedor pueda leer el archivo. Para detener y retirar el contenedor ejecuta ambos comandos.
+
+```powershell
+docker stop accountsystem-api
+docker rm accountsystem-api
+```
+
+Si cambias `.env`, vuelve a ejecutar `docker run` después de retirar el contenedor. No necesitas reconstruir la imagen. Mantén `.env`, tokens y claves fuera de Git. Usa `TrustServerCertificate=True` solo para la demostración local.
+
+## 4. Probar los endpoints
+
+Los cuatro endpoints requieren Administrator u Operator. Los GET aceptan `pageNumber` (inicial 1) y `pageSize` (10 por defecto, máximo 100). Los filtros son opcionales. Omitir `isActive` incluye activos e inactivos.
+
+| Endpoint | Uso y filtros |
+|---|---|
+| `GET /api/customers` | Clientes por `identification` exacta (máximo 20 caracteres) e `isActive`. |
+| `GET /api/accounts` | Cuentas por `customerId`, `isActive` y coincidencias parciales de `accountNumber` o `customerName`. |
+| `GET /api/accounts/{accountId}/transactions` | Movimientos por GUID de cuenta. Admite `startDate` y `endDate` en ISO 8601 y `type` (1 débito, 2 crédito). |
+| `POST /api/transfers` | Transfiere entre cuentas diferentes. Requiere el encabezado `Idempotency-Key`. |
+
+### Ejemplo de transferencia
+
+**La operación cambia los saldos de la base conectada.** Con los datos iniciales, busca `GET /api/customers?identification=CLI-000000000001` y consulta las dos cuentas de Ana con `GET /api/accounts?customerId=10000000-0000-4000-8000-000000000001`.
+
+Genera una clave con `[guid]::NewGuid().ToString()` en PowerShell. Pégala en `Idempotency-Key` de `POST /api/transfers` y envía este JSON.
+
+```json
+{
+  "sourceAccountId": "20000000-0000-4000-8000-000000000001",
+  "destinationAccountId": "20000000-0000-4000-8000-000000000019",
+  "amount": 25.00,
+  "description": "Transferencia de prueba"
+}
+```
+
+Una respuesta 200 incluye el Id y los saldos posteriores. Repetir el mismo cuerpo con la misma clave y usuario devuelve la transferencia original. Cambiar el monto con esa clave devuelve 409. Consulta los movimientos de ambas cuentas para comprobar el débito y el crédito.
+
+## 5. Ejecutar las pruebas
+
+```powershell
+dotnet test AccountSystem.slnx -c Release
+```
+
+Las pruebas que requieren SQL Server se omiten por defecto. Para incluirlas necesitas Windows, autenticación integrada y `localhost\SQLEXPRESS`. Usa una base vacía exclusiva llamada `AccountSystemTestsDb`. La suite usa esa conexión fija, independiente de la API. Ejecuta solo el esquema 02, sin datos iniciales. Ejemplo con `sqlcmd` en una instancia donde esa base todavía no existe.
+
+```powershell
+sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d master -Q "CREATE DATABASE AccountSystemTestsDb"
+sqlcmd -S 'localhost\SQLEXPRESS' -E -C -b -d AccountSystemTestsDb -i Database/02_CreateSchema.sql
+$env:ACCOUNT_SYSTEM_SQL_TESTS = '1'
+dotnet test AccountSystem.slnx -c Release
+```

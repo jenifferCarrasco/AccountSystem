@@ -118,7 +118,7 @@ public class TransactionsTests
         await seed.Database.UseTransactionAsync(transaction);
         Account NewAccount(string number) => new Account
         {
-            AccountNumber = number, Customer = new Customer { FirstName = "Ana", LastName = "Rosario" }
+            AccountNumber = number, Customer = new Customer { Identification = number, FirstName = "Ana", LastName = "Rosario" }
         };
         var account = NewAccount("81001");
         var other = NewAccount("81002");

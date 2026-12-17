@@ -1,5 +1,5 @@
 -- Solo lectura en AccountSystemDb. En DBeaver cada consulta puede ejecutarse por separado.
-SELECT Id, FirstName, LastName, IsActive, IsDelete FROM dbo.Customers ORDER BY LastName, FirstName;
+SELECT Id, Identification, FirstName, LastName, IsActive, IsDelete FROM dbo.Customers ORDER BY LastName, FirstName;
 
 SELECT a.AccountNumber, c.FirstName, c.LastName, a.Balance,
        CASE WHEN a.IsDelete = 1 THEN 'Eliminada' WHEN a.IsActive = 1 THEN 'Activa' ELSE 'Inactiva' END AS Estado
@@ -16,6 +16,9 @@ FROM dbo.Transactions m JOIN dbo.Accounts a ON a.Id = m.AccountId
 ORDER BY m.CreatedDate DESC, m.TransferId, m.Type;
 
 -- Resumen de la carga
+SELECT IsActive, IsDelete, COUNT(*) AS Clientes
+FROM dbo.Customers GROUP BY IsActive, IsDelete;
+
 SELECT (SELECT COUNT(*) FROM dbo.Customers) AS Clientes, COUNT(*) AS Cuentas,
        SUM(CASE WHEN IsActive = 1 AND IsDelete = 0 THEN 1 ELSE 0 END) AS Activas,
        SUM(CASE WHEN IsActive = 0 AND IsDelete = 0 THEN 1 ELSE 0 END) AS Inactivas,

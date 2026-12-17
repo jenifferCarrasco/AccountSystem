@@ -13,6 +13,7 @@ public class GetCustomersQueryValidatorTests
         var query = new GetCustomersQuery();
         Assert.Equal(1, query.PageNumber);
         Assert.Equal(10, query.PageSize);
+        Assert.Null(query.Identification);
         Assert.Null(query.IsActive);
         Assert.True(_validator.Validate(query).IsValid);
     }
@@ -32,16 +33,12 @@ public class GetCustomersQueryValidatorTests
     }
 
     [Theory]
-    [InlineData(100, 100, true)]
-    [InlineData(101, 100, false)]
-    [InlineData(100, 101, false)]
-    public void ChecksTrimmedFilterLengths(int firstLength, int lastLength, bool valid)
+    [InlineData(0, true)]
+    [InlineData(20, true)]
+    [InlineData(21, false)]
+    public void ChecksTrimmedIdentificationLength(int length, bool valid)
     {
-        var query = new GetCustomersQuery
-        {
-            FirstName = " " + new string('1', firstLength),
-            LastName = new string('A', lastLength) + " "
-        };
+        var query = new GetCustomersQuery { Identification = " " + new string('1', length) + " " };
         Assert.Equal(valid, _validator.Validate(query).IsValid);
     }
 }

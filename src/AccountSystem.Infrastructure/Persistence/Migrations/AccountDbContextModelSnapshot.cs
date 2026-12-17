@@ -111,6 +111,12 @@ namespace AccountSystem.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<string>("Identification")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(20)");
+
                     b.Property<bool>("IsActive")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bit")
@@ -135,11 +141,17 @@ namespace AccountSystem.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Identification")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Customers_Identification");
+
                     b.ToTable("Customers", null, t =>
                         {
                             t.HasCheckConstraint("CK_Customers_ActiveDelete", "[IsDelete] = 0 OR [IsActive] = 0");
 
                             t.HasCheckConstraint("CK_Customers_FirstName", "LEN([FirstName]) > 0");
+
+                            t.HasCheckConstraint("CK_Customers_Identification", "LEN(TRIM(CHAR(9) + CHAR(10) + CHAR(13) + ' ' FROM [Identification])) > 0");
 
                             t.HasCheckConstraint("CK_Customers_LastName", "LEN([LastName]) > 0");
                         });

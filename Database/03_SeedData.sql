@@ -25,8 +25,9 @@ INSERT @names VALUES
 (13,N'Marta',N'Ruiz'),(14,N'Nicolás',N'Mejía'),(15,N'Olga',N'Cruz'),(16,N'Pablo',N'Rosario'),
 (17,N'Rosa',N'Lara'),(18,N'Sara',N'Pérez'),(19,N'Tomás',N'León'),(20,N'Vera',N'Solís');
 
-INSERT dbo.Customers (Id,FirstName,LastName,IsActive,CreatedById,CreatedDate)
-SELECT CONCAT('10000000-0000-4000-8000-',FORMAT(n,'D12','en-US')), FirstName,LastName,
+INSERT dbo.Customers (Id,Identification,FirstName,LastName,IsActive,CreatedById,CreatedDate)
+SELECT CONCAT('10000000-0000-4000-8000-',FORMAT(n,'D12','en-US')),
+       CONCAT('CLI-',FORMAT(n,'D12','en-US')), FirstName,LastName,
        IIF(n >= 19,0,1), @actor,@start
 FROM @names;
 

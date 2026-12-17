@@ -42,7 +42,12 @@ public class SqlServerPersistenceTests
         {
             AccountNumber = Guid.NewGuid().ToString("N").Substring(0, 20),
             Balance = balance,
-            Customer = new Customer { FirstName = "Ana", LastName = "Prueba" }
+            Customer = new Customer
+            {
+                Identification = Guid.NewGuid().ToString("N")[..20],
+                FirstName = "Ana",
+                LastName = "Prueba"
+            }
         };
     }
 
@@ -171,10 +176,28 @@ public class SqlServerPersistenceTests
         await db.SaveChangesAsync();
 
         await AssertSqlError(db, 2601, $"INSERT dbo.Accounts (Id,CustomerId,AccountNumber,CreatedById,CreatedDate) VALUES (NEWID(),{account.CustomerId},{account.AccountNumber},NEWID(),SYSDATETIMEOFFSET())");
-        await AssertSqlError(db, 2627, $"INSERT dbo.Customers (Id,FirstName,LastName,CreatedById,CreatedDate) VALUES ({account.CustomerId},'Ana','Prueba',NEWID(),SYSDATETIMEOFFSET())");
+        await AssertSqlError(db, 2627, $"INSERT dbo.Customers (Id,Identification,FirstName,LastName,CreatedById,CreatedDate) VALUES ({account.CustomerId},'OTRA','Ana','Prueba',NEWID(),SYSDATETIMEOFFSET())");
         await AssertSqlError(db, 547, $"UPDATE dbo.Accounts SET CustomerId=NEWID() WHERE Id={account.Id}");
         await AssertSqlError(db, 547, $"UPDATE dbo.Accounts SET Balance=-1 WHERE Id={account.Id}");
         await AssertSqlError(db, 547, $"UPDATE dbo.Accounts SET IsActive=0, IsDelete=1 WHERE Id={account.Id}");
+        await transaction.RollbackAsync();
+    }
+
+    [SqlServerFact]
+    public async Task CustomerIdentificationIsRequiredNonBlankAndUnique()
+    {
+        using var provider = CreateProvider();
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccountDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var customer = NewAccount(0m).Customer;
+        db.Add(customer);
+        await db.SaveChangesAsync();
+
+        await AssertSqlError(db, 2601, $"INSERT dbo.Customers (Id,Identification,FirstName,LastName,CreatedById,CreatedDate) VALUES (NEWID(),{customer.Identification},'Ana','Prueba',NEWID(),SYSDATETIMEOFFSET())");
+        await AssertSqlError(db, 515, $"UPDATE dbo.Customers SET Identification=NULL WHERE Id={customer.Id}");
+        await AssertSqlError(db, 547, $"UPDATE dbo.Customers SET Identification='' WHERE Id={customer.Id}");
+        await AssertSqlError(db, 547, $"UPDATE dbo.Customers SET Identification=' ' + CHAR(9) WHERE Id={customer.Id}");
         await transaction.RollbackAsync();
     }
 

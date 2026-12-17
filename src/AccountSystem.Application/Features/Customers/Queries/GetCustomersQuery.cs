@@ -23,13 +23,11 @@ public class GetCustomersQueryHandler : IRequestHandler<GetCustomersQuery, Page<
 
     public Task<Page<CustomerDto>> Handle(GetCustomersQuery request, CancellationToken cancellationToken)
     {
-        var firstName = request.FirstName?.Trim();
-        var lastName = request.LastName?.Trim();
+        var identification = request.Identification?.Trim();
 
         return _repository.ListAsync(customer =>
             (request.IsActive == null || customer.IsActive == request.IsActive) &&
-            (string.IsNullOrEmpty(firstName) || customer.FirstName.Contains(firstName)) &&
-            (string.IsNullOrEmpty(lastName) || customer.LastName.Contains(lastName)),
+            (string.IsNullOrEmpty(identification) || customer.Identification == identification),
             query => query.OrderBy(customer => customer.FirstName)
                 .ThenBy(customer => customer.LastName).ThenBy(customer => customer.Id),
             _mapper.From<Customer>(null!).CreateProjectionExpression<CustomerDto>(),

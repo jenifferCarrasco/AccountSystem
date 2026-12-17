@@ -179,3 +179,66 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261217004708_AddCustomerIdentification'
+)
+BEGIN
+    ALTER TABLE [Customers] ADD [Identification] varchar(20) NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261217004708_AddCustomerIdentification'
+)
+BEGIN
+    EXEC(N'WITH Numerados AS (
+        SELECT Identification, ROW_NUMBER() OVER (ORDER BY Id) AS Numero
+        FROM dbo.Customers
+    )
+    UPDATE Numerados SET Identification = CONCAT(''CLI-'', FORMAT(Numero, ''D12'', ''en-US''));');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261217004708_AddCustomerIdentification'
+)
+BEGIN
+    DECLARE @var nvarchar(max);
+    SELECT @var = QUOTENAME([d].[name])
+    FROM [sys].[default_constraints] [d]
+    INNER JOIN [sys].[columns] [c] ON [d].[parent_column_id] = [c].[column_id] AND [d].[parent_object_id] = [c].[object_id]
+    WHERE ([d].[parent_object_id] = OBJECT_ID(N'[Customers]') AND [c].[name] = N'Identification');
+    IF @var IS NOT NULL EXEC(N'ALTER TABLE [Customers] DROP CONSTRAINT ' + @var + ';');
+    ALTER TABLE [Customers] ALTER COLUMN [Identification] varchar(20) NOT NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261217004708_AddCustomerIdentification'
+)
+BEGIN
+    CREATE UNIQUE INDEX [UX_Customers_Identification] ON [Customers] ([Identification]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261217004708_AddCustomerIdentification'
+)
+BEGIN
+    EXEC(N'ALTER TABLE [Customers] ADD CONSTRAINT [CK_Customers_Identification] CHECK (LEN(TRIM(CHAR(9) + CHAR(10) + CHAR(13) + '' '' FROM [Identification])) > 0)');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261217004708_AddCustomerIdentification'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261217004708_AddCustomerIdentification', N'10.0.16');
+END;
+
+COMMIT;
+GO
+

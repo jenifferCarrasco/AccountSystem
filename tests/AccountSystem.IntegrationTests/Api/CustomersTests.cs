@@ -67,6 +67,7 @@ public class CustomersTests
     [InlineData("pageNumber=0")]
     [InlineData("pageSize=101")]
     [InlineData("pageNumber=2147483647&pageSize=2")]
+    [InlineData("identification=123456789012345678901")]
     [InlineData("isActive=invalid")]
     public async Task RejectsInvalidParameters(string parameters)
     {
@@ -99,6 +100,7 @@ public class CustomersTests
         using var client = factory.CreateClient();
         var customers = Enumerable.Range(1, 13).Select(n => new Customer
         {
+            Identification = $"CLI-{n:D12}",
             FirstName = n == 1 ? "Ana" : "Luis",
             LastName = n <= 2 ? "Santos" : "Vega",
             IsActive = n != 2,
@@ -120,7 +122,7 @@ public class CustomersTests
         Assert.Equal(12, first.GetProperty("totalCount").GetInt32());
         Assert.Equal(2, first.GetProperty("totalPages").GetInt32());
         Assert.Equal(10, items.GetArrayLength());
-        Assert.Equal(new[] { "firstName", "id", "isActive", "lastName" },
+        Assert.Equal(new[] { "firstName", "id", "identification", "isActive", "lastName" },
             items[0].EnumerateObject().Select(x => x.Name).Order(StringComparer.Ordinal));
         Assert.Equal(2, commands.Count);
         Assert.Contains("COUNT_BIG", commands[0]);
@@ -148,20 +150,29 @@ public class CustomersTests
             .ThenBy(x => x.LastName).ThenBy(x => new System.Data.SqlTypes.SqlGuid(x.Id));
         Assert.Equal(expected.Select(x => x.Id), ids);
         Assert.Empty((await Read("pageNumber=3")).Items);
-        Assert.Equal(11, (await Read("firstName=ui")).TotalCount);
-        Assert.Equal(2, (await Read("lastName=ant")).TotalCount);
-        Assert.Equal(11, (await Read("isActive=true")).TotalCount);
+        Assert.Equal(12, (await Read("identification=")).TotalCount);
+        Assert.Equal(12, (await Read("identification=%20%20")).TotalCount);
+        Assert.Empty((await Read("identification=CLI-00000000000")).Items);
+        Assert.Empty((await Read("identification=CLI-000000000013")).Items);
+        Assert.Empty((await Read("identification=INEXISTENTE")).Items);
+        var active = await Read("isActive=true&pageSize=100");
+        Assert.Equal(11, active.TotalCount);
+        Assert.All(active.Items, item => Assert.True(item.IsActive));
         Assert.Equal(customers[1].Id, Assert.Single((await Read("isActive=false")).Items).Id);
-        Assert.Equal(12, (await Read("firstName=&lastName=%20%20")).TotalCount);
-        var combined = await Read("firstName=%20ui%20&lastName=ant&isActive=false");
-        var customer = Assert.Single(combined.Items);
+        Assert.Empty((await Read("identification=CLI-000000000002&isActive=true")).Items);
+        Assert.Empty((await Read("identification=CLI-000000000013&isActive=false")).Items);
+        var combined = await Read("identification=%20CLI-000000000002%20&isActive=false");
+        Assert.Equal(customers[1].Id, Assert.Single(combined.Items).Id);
+        Assert.All(commands, sql => Assert.Contains("[IsActive] =", sql));
+        var match = await Read("identification=%20CLI-000000000002%20");
+        Assert.Equal(1, match.TotalCount);
+        var customer = Assert.Single(match.Items);
+        Assert.Equal(customers[1].Identification, customer.Identification);
         Assert.Equal(customers[1].Id, customer.Id);
         Assert.Equal("Luis", customer.FirstName);
         Assert.Equal("Santos", customer.LastName);
         Assert.False(customer.IsActive);
-        Assert.Contains("[FirstName] LIKE", commands[1]);
-        Assert.Contains("[LastName] LIKE", commands[1]);
-        Assert.Contains("[IsActive] =", commands[1]);
+        Assert.All(commands, sql => Assert.Contains("[Identification] =", sql));
         foreach (var command in commands)
             _output.WriteLine(command);
         await transaction.RollbackAsync();
